@@ -4,6 +4,7 @@ import secrets
 import random
 import time
 import logging
+from datetime import datetime
 from aiogram import Bot, Dispatcher, F
 from aiogram.exceptions import TelegramBadRequest
 from aiogram.types import (Message, CallbackQuery, InlineKeyboardMarkup,
@@ -231,6 +232,32 @@ def gen_deal_num() -> int:
             return n
 
 
+def add_deal_history(deal: dict, text: str):
+    deal.setdefault("history", []).append({
+        "time": datetime.now().strftime("%H:%M"),
+        "text": text
+    })
+
+
+def render_deal_history(deal: dict) -> str:
+    hist = deal.get("history", [])
+    if not hist:
+        return "История:\n• — создана ✓"
+    lines = ["История:"]
+    for h in hist[-10:]:
+        lines.append(f"• {h['time']} — {h['text']} ✓")
+    return "\n".join(lines)
+
+
+async def safe_del(chat_id: int, msg_id: int | None):
+    if not msg_id:
+        return
+    try:
+        await bot.delete_message(chat_id, msg_id)
+    except Exception:
+        pass
+
+
 async def show(uid: int, caption: str, markup: InlineKeyboardMarkup, image: str | None = None):
     try:
         if image and os.path.exists(image):
@@ -294,7 +321,6 @@ async def edit_or_send_by_id(uid: int, caption: str, markup: InlineKeyboardMarku
 
 async def edit_cur_or_send(uid: int, caption: str, markup: InlineKeyboardMarkup,
                            image: str | None = None):
-    """Редактирует текущее активное сообщение (last_msg_id); если нельзя — отправляет новое."""
     msg_id = last_msg_id.get(uid)
     if msg_id:
         if await edit_msg_by_id(uid, msg_id, caption, markup, image):
@@ -352,22 +378,6 @@ async def notify_mods(text: str, markup: InlineKeyboardMarkup | None = None):
             pass
 
 
-def deal_progress(deal: dict) -> str:
-    st = deal["status"]
-    order = ["created", "waiting", "pending_mod", "paid", "asset_sent", "done"]
-    labels = {
-        "created": "Создана", "waiting": "Ожидает оплаты",
-        "pending_mod": "Заявка на оплату", "paid": "Оплачена",
-        "asset_sent": "Актив передан", "done": "Завершена",
-    }
-    idx = order.index(st) if st in order else 1
-    parts = []
-    for i, k in enumerate(order[1:], start=1):
-        mark = "✓" if i <= idx else "•"
-        parts.append(f"{mark} {labels[k]}")
-    return "  ".join(parts)
-
-
 def deal_ttl(deal: dict) -> str:
     exp = deal.get("expires_at")
     if not exp:
@@ -398,7 +408,7 @@ async def screen_lang_first(uid: int, message: Message | None = None):
         await show(uid, text, kb(rows), IMG_LANG)
 
 
-async def screen_main(uid: int, message: Message | None = None):
+async def screen_main(uid: int, message: Message | None = None, edit_current: bool = False):
     text = (
         f"{T(uid, 'welcome')}\n\n"
         "<blockquote>RubUp | Market — Мы специализированный сервис "
@@ -418,6 +428,8 @@ async def screen_main(uid: int, message: Message | None = None):
     ]
     if message:
         await edit_or_send(message, text, kb(rows), IMG_MAIN)
+    elif edit_current:
+        await edit_cur_or_send(uid, text, kb(rows), IMG_MAIN)
     else:
         await show(uid, text, kb(rows), IMG_MAIN)
 
@@ -429,7 +441,7 @@ async def screen_role(uid: int, edit: bool = False):
         [b("Вернуться в меню", "main", RED)],
     ]
     if edit:
-        await edit_or_send_by_id(uid, "Выберите вашу роль в сделке:", kb(rows), IMG_DEAL)
+        await edit_cur_or_send(uid, "Выберите вашу роль в сделке:", kb(rows), IMG_DEAL)
     else:
         await show(uid, "Выберите вашу роль в сделке:", kb(rows), IMG_DEAL)
 
@@ -438,7 +450,7 @@ async def screen_product(uid: int, edit: bool = False):
     rows = [[b(label, f"prod:{key}", GREEN)] for key, label in PRODUCTS]
     rows.append([b("Отмена", "main", RED)])
     if edit:
-        await edit_or_send_by_id(uid, "Выберите тип товара для сделки:", kb(rows), IMG_DEAL)
+        await edit_cur_or_send(uid, "Выберите тип товара для сделки:", kb(rows), IMG_DEAL)
     else:
         await show(uid, "Выберите тип товара для сделки:", kb(rows), IMG_DEAL)
 
@@ -458,7 +470,7 @@ async def screen_paycat(uid: int, edit: bool = False):
         [b("Вернуться в меню", "main", RED)],
     ]
     if edit:
-        await edit_or_send_by_id(uid, text, kb(rows), IMG_DEAL)
+        await edit_cur_or_send(uid, text, kb(rows), IMG_DEAL)
     else:
         await show(uid, text, kb(rows), IMG_DEAL)
 
@@ -477,7 +489,7 @@ async def screen_currency(uid: int, kind: str, edit: bool = True):
             rows.append(row)
     rows.append([b("Назад", "back:paycat", PURPLE)])
     if edit:
-        await edit_or_send_by_id(uid, text, kb(rows), IMG_DEAL)
+        await edit_cur_or_send(uid, text, kb(rows), IMG_DEAL)
     else:
         await show(uid, text, kb(rows), IMG_DEAL)
 
@@ -491,7 +503,7 @@ async def screen_amount(uid: int, cur_key: str, edit: bool = True):
     else:
         text = f"Создание сделки\n\nВведите сумму ({c}) в формате: 1000"
     if edit:
-        await edit_or_send_by_id(uid, text, kb([[b("Вернуться в меню", "main", RED)]]), IMG_DEAL)
+        await edit_cur_or_send(uid, text, kb([[b("Вернуться в меню", "main", RED)]]), IMG_DEAL)
     else:
         await show(uid, text, kb([[b("Вернуться в меню", "main", RED)]]), IMG_DEAL)
 
@@ -500,7 +512,7 @@ async def screen_wallet_input(uid: int, cur_key: str, edit: bool = True):
     text = (f"Реквизиты · {cur_key.upper()}\n\n"
             f"Отправьте адрес кошелька {cur_key.upper()} для получения выплат.")
     if edit:
-        await edit_or_send_by_id(uid, text, kb([[b("Назад", "main", PURPLE)]]), IMG_REQ)
+        await edit_cur_or_send(uid, text, kb([[b("Назад", "main", PURPLE)]]), IMG_REQ)
     else:
         await show(uid, text, kb([[b("Назад", "main", PURPLE)]]), IMG_REQ)
 
@@ -509,7 +521,7 @@ async def screen_stars_input(uid: int, edit: bool = True):
     text = ("Звёзды Telegram\n\n"
             "Отправьте ваш @username в Telegram — на него будут отправляться звёзды.")
     if edit:
-        await edit_or_send_by_id(uid, text, kb([[b("Назад", "main", PURPLE)]]), IMG_REQ)
+        await edit_cur_or_send(uid, text, kb([[b("Назад", "main", PURPLE)]]), IMG_REQ)
     else:
         await show(uid, text, kb([[b("Назад", "main", PURPLE)]]), IMG_REQ)
 
@@ -519,25 +531,23 @@ async def screen_link_input(uid: int, edit: bool = True):
             "Введите ссылку(-и) на подарок(-и) в одном из форматов:\n\n"
             "https://... или t.me/...\n\n"
             "Пример:\n"
-            "t.me/nft/PlushPepe-1\n\n"
+            "<code>t.me/nft/PlushPepe-1</code>\n\n"
             "Если у вас несколько подарков, указывайте каждую ссылку с новой строки.")
     if edit:
-        await edit_or_send_by_id(uid, text, kb([[b("Вернуться в меню", "main", RED)]]), IMG_DEAL)
+        await edit_cur_or_send(uid, text, kb([[b("Вернуться в меню", "main", RED)]]), IMG_DEAL)
     else:
         await show(uid, text, kb([[b("Вернуться в меню", "main", RED)]]), IMG_DEAL)
 
 
-async def screen_deal_created(uid: int, deal_id: str, role: str, edit: bool = True):
+async def screen_deal_created(uid: int, deal_id: str, role: str, edit: bool = False):
     deal = deals[deal_id]
     link = f"https://t.me/{BOT_USERNAME}?start={deal_id}"
     target = "покупателя" if role == "seller" else "продавца"
-    text = (f"Сделка успешно создана!\n\n"
-            f"Сделка: #{deal['num']}\n"
-            f"Сумма: {deal['amount']} {deal['cur'].upper()}\n"
-            f"Валюта: {deal['cur'].upper()}\n"
-            f"Товар: {deal['product']}\n"
-            f"Описание: {deal['desc']}\n\n"
-            f"Прогресс: {deal_progress(deal)}\n"
+    text = (f"<b>Сделка успешно создана!</b>\n\n"
+            f"Сделка: <code>#{deal['num']}</code>\n"
+            f"<b>Предмет сделки:</b> {deal['product']}\n"
+            f"<b>Сумма:</b> {deal['amount']} {deal['cur'].upper()}\n"
+            f"<b>Описание:</b> {deal['desc']}\n\n"
             f"Оплатить до: {deal_ttl(deal)}\n\n"
             f"Ссылка для {target}:\n{link}\n\n"
             "Скопируйте ссылку и отправьте второму участнику.")
@@ -547,12 +557,13 @@ async def screen_deal_created(uid: int, deal_id: str, role: str, edit: bool = Tr
         [b("Вернуться в меню", "main", GREEN)],
     ]
     if edit:
-        await edit_or_send_by_id(uid, text, kb(rows), IMG_DEAL)
+        await edit_cur_or_send(uid, text, kb(rows), IMG_DEAL)
     else:
         await show(uid, text, kb(rows), IMG_DEAL)
 
 
-async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None):
+async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None,
+                           message: Message | None = None):
     deal = deals.get(deal_id)
     if not deal:
         await show(uid, T(uid, "deal_not_found"), kb([[b("Вернуться в меню", "main", RED)]]))
@@ -574,7 +585,7 @@ async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None):
         "waiting": ("⏳", "Ожидается оплата"),
         "pending_mod": ("⏳", "Заявка на оплату отправлена модератору"),
         "paid": ("🔑", "Оплата подтверждена; ожидается актив"),
-        "asset_sent": ("", "Актив передан; ожидается подтверждение получения"),
+        "asset_sent": ("👑", "Актив передан; ожидается подтверждение получения"),
         "cancelled": ("❌", "Отменена"),
         "expired": ("⌛", "Истекло время оплаты"),
         "dispute": ("⚠️", "Открыт спор"),
@@ -592,7 +603,8 @@ async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None):
             if not deal.get("buyer_id"):
                 todo = "Отправьте ссылку покупателю и дождитесь, пока он перейдёт по ней."
             else:
-                todo = "Дождитесь оплаты покупателем. До подтверждения оплаты не передавайте актив."
+                todo = ("Дождитесь оплаты покупателем. До подтверждения оплаты "
+                        "не передавайте актив.")
         else:
             todo = ("Оплатите сделку с баланса. Средства удерживаются сервисом "
                     "и передаются продавцу после вашего подтверждения.")
@@ -606,7 +618,7 @@ async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None):
             todo = "Оплата подтверждена. Ожидайте передачи актива продавцом."
     elif status == "asset_sent":
         if role == "продавец":
-            todo = "Вы передали актив. Ожидайте подтверждения получения покупателем."
+            todo = "Вы отметили передачу актива. Ожидайте проверки покупателем."
         else:
             todo = "Продавец передал товар. Проверьте и подтвердите получение."
     elif status == "done":
@@ -616,31 +628,34 @@ async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None):
     else:
         todo = deal.get("todo", "Дождитесь действий второго участника.")
 
-    hist = deal.get("history", [])
-    hist_text = "\n".join(f"• {h}" for h in hist[-6:]) if hist else "• создана"
+    hist_text = render_deal_history(deal)
+    ttl = deal_ttl(deal) if status in ("waiting", "pending_mod") else "—"
 
-    prefix = f"{notice}\n\n" if notice else ""
+    prefix = ""
+    if notice:
+        prefix = f"👤 {notice}\n\n"
 
-    text = (f"{prefix}"
-            f"OTC-сделка #{deal['num']}\n\n"
-            f"Предмет сделки: {deal['product']} ·\n"
-            f"{deal['desc']}\n"
-            f"Сумма: {deal['amount']} {deal['cur'].upper()}\n\n"
-            f"Продавец: {deal['seller_name']}\n"
-            f"Покупатель: {deal['buyer_name']}\n"
-            f"Ваша роль: {role}\n\n"
-            f"{(icon + ' ') if icon else ''}Статус: {status_label}\n\n"
-            f"Прогресс: {deal_progress(deal)}\n"
-            f"Таймер: {deal_ttl(deal) if status in ('waiting', 'pending_mod') else '—'}\n\n"
-            f"История:\n{hist_text}\n\n"
-            f"Что делать сейчас:\n{todo}")
+    text = (
+        f"{prefix}"
+        f"🤝 <b>OTC-сделка <code>#{deal['num']}</code></b>\n\n"
+        f"<b>Предмет сделки:</b> {deal['product']} ·\n"
+        f"{deal['desc']}\n"
+        f"<b>Сумма:</b> {deal['amount']} {deal['cur'].upper()}\n\n"
+        f"👤 <b>Продавец:</b> {deal['seller_name']}\n"
+        f"👥 <b>Покупатель:</b> {deal['buyer_name']}\n"
+        f"<b>Ваша роль:</b> {role}\n\n"
+        f"{icon} <b>Статус:</b> {status_label}\n\n"
+        f"🔔 <b>Что делать сейчас:</b>\n{todo}\n\n"
+        f"{hist_text}\n\n"
+        f"Таймер: {ttl}"
+    )
 
     rows = []
     if status == "waiting" and role == "покупатель" and deal.get("seller_id"):
         rows.append([b("Оплатить", f"deal_pay:{deal_id}", GREEN)])
         rows.append([b("Отменить до оплаты", f"deal_cancel:{deal_id}", RED)])
     elif status == "waiting" and role == "продавец":
-        rows.append([b("Отменить сделку", f"deal_cancel:{deal_id}", RED)])
+        rows.append([b("Отменить до оплаты", f"deal_cancel:{deal_id}", RED)])
     elif status == "paid" and role == "продавец":
         buyer_username = deal.get("buyer_username")
         if buyer_username:
@@ -652,13 +667,14 @@ async def screen_deal_view(uid: int, deal_id: str, notice: str | None = None):
     elif status == "asset_sent" and role == "покупатель":
         rows.append([b("Подтвердить получение", f"deal_received:{deal_id}", GREEN)])
         rows.append([b("Открыть спор", f"deal_dispute:{deal_id}", RED)])
-    elif status == "dispute" and role == "продавец":
-        rows.append([b("Открыть спор", f"deal_dispute:{deal_id}", RED)])
 
     rows.append([b("Обновить", f"deal_refresh:{deal_id}", PURPLE)])
     rows.append([b("Вернуться в меню", "main", RED)])
 
-    await show(uid, text, kb(rows), IMG_DEAL)
+    if message:
+        await edit_or_send(message, text, kb(rows), IMG_DEAL)
+    else:
+        await show(uid, text, kb(rows), IMG_DEAL)
 
 
 async def screen_my_deals(uid: int):
@@ -681,7 +697,7 @@ async def screen_my_deals(uid: int):
         else:
             role = "—"
         lines.append(
-            f"#{d['num']} · {d['amount']} {d['cur'].upper()} · {d['product']}\n"
+            f"<code>#{d['num']}</code> · {d['amount']} {d['cur'].upper()} · {d['product']}\n"
             f"Статус: {d['status_label']} · Роль: {role}"
         )
     text = f"{T(uid, 'my_deals_title')}\n\n" + "\n\n".join(lines)
@@ -773,86 +789,6 @@ async def screen_req_input(uid: int, key: str, tab: str, edit: bool = True):
         await show(uid, text, kb(rows), IMG_REQ)
 
 
-async def screen_panel(uid: int, user):
-    uname = f"@{user.username}" if user.username else "—"
-    bal = balances.get(uid, {})
-    bal_str = " · ".join(f"{v:g} {k}" for k, v in bal.items()) if bal else "0"
-    done_n = sum(1 for d in deals.values() if d["status"] == "done" and d.get("seller_id") == uid)
-    text = (f"Панель модератора OTC\n"
-            f"{uname} · {uid}\n"
-            f"Модератор OTC\n\n"
-            "Оплата сделок\n"
-            "Подтвердите оплату после проверки поступления или оплатите со своего баланса.\n\n"
-            "Ваши показатели\n"
-            f"Рабочий баланс: {bal_str}\n"
-            f"OTC-баланс: 0 TON\n"
-            f"Завершено сделок: {done_n}\n\n"
-            "Выберите действие ниже · /grom_hamam")
-    rows = [
-        [b("Подтвердить оплату", "mod_confirm", PURPLE)],
-        [b("Оплатить со своего баланса", "mod_pay", PURPLE)],
-        [b("Добавить баланс", "mod_balance", PURPLE)],
-        [b("Сделки пользователю", "mod_user_deals", PURPLE), b("Мои сделки", "mod_my_deals", PURPLE)],
-        [b("Обращения", "mod_tickets", PURPLE), b("Поддержка", url=SUPPORT_URL, style=PURPLE)],
-        [b("Панель в мини-приложении", "mod_miniapp", PURPLE)],
-        [b("Вернуться в меню", "main", RED)],
-    ]
-    await show(uid, text, kb(rows))
-
-
-async def screen_mod_confirm(uid: int, user):
-    waiting = [d for d in deals.values() if d["status"] in ("waiting", "pending_mod")]
-    if waiting:
-        items = "\n".join(f"#{d['num']} · {d['amount']} {d['cur'].upper()} · {d['product']}"
-                          for d in waiting)
-        text = (f"Подтверждение оплаты\n\n"
-                f"Выберите свою сделку или отправьте её номер, например #40398.\n\n"
-                f"TON — создаётся escrow без блокчейн-проверки.\n"
-                f"RUB, STARS, USDT и др. — фиксируется оплата, внутренний TON-баланс не меняется.\n\n"
-                f"Ожидающие оплаты:\n{items}")
-    else:
-        text = ("Подтверждение оплаты\n\n"
-                "Выберите свою сделку или отправьте её номер, например #40398.\n\n"
-                "TON — создаётся escrow без блокчейн-проверки.\n"
-                "RUB, STARS, USDT и др. — фиксируется оплата, внутренний TON-баланс не меняется.\n\n"
-                "Сейчас у вас нет сделок, ожидающих оплату.")
-    rows = [
-        [b("Обновить список", "mod_confirm", PURPLE)],
-        [b("Назад в панель", "panel", RED)],
-    ]
-    await show(uid, text, kb(rows))
-
-
-async def screen_mod_balance_currencies(uid: int, notice: str | None = None):
-    items = list(FIAT) + list(CRYPTO)
-    rows = []
-    for i in range(0, len(items), 2):
-        row = [b(items[i][1], f"modbal:{items[i][0]}", PURPLE)]
-        if i + 1 < len(items):
-            row.append(b(items[i + 1][1], f"modbal:{items[i + 1][0]}", PURPLE))
-        rows.append(row)
-    rows.append([b("Назад в панель", "panel", RED)])
-    prefix = f"{notice}\n\n" if notice else ""
-    await show(uid, f"{prefix}Добавить баланс\n\nВыберите валюту для пополнения:", kb(rows))
-
-
-async def screen_tickets(uid: int):
-    disputes = [d for d in deals.values() if d["status"] == "dispute"]
-    if not disputes:
-        text = "Обращения\n\nОткрытых споров нет."
-        rows = [[b("Назад в панель", "panel", RED)]]
-    else:
-        lines = []
-        rows = []
-        for d in disputes[:20]:
-            lines.append(f"#{d['num']} · {d['amount']} {d['cur'].upper()} · {d['product']}\n"
-                         f"Продавец: {d['seller_name']} · Покупатель: {d['buyer_name']}")
-            rows.append([b(f"Закрыть спор #{d['num']}", f"mod_close:{d['num']}", GREEN)])
-        text = "Обращения (открытые споры)\n\n" + "\n\n".join(lines)
-        rows.append([b("Назад в панель", "panel", RED)])
-    await show(uid, text, kb(rows))
-
-
 class ReqInput(StatesGroup):
     waiting = State()
 
@@ -905,7 +841,7 @@ async def cmd_start(m: Message, state: FSMContext, command: CommandObject):
         deal["buyer_id"] = uid
         deal["buyer_name"] = uname
         deal["buyer_username"] = raw_uname
-        deal["history"].append("покупатель присоединился")
+        add_deal_history(deal, f"{uname} присоединился")
 
         seller_id = deal.get("seller_id")
         if seller_id:
@@ -948,25 +884,24 @@ async def h_lang(c: CallbackQuery):
 async def cmd_admin_add(m: Message, state: FSMContext):
     await state.clear()
     moderators.add(m.from_user.id)
-    await screen_panel(m.from_user.id, m.from_user)
-
-
-@dp.callback_query(F.data == "panel")
-async def h_panel(c: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await screen_panel(c.from_user.id, c.from_user)
-    await c.answer()
+    await show(m.from_user.id, "Панель модератора OTC\n\nВыберите действие ниже:",
+               kb([[b("Подтвердить оплату", "mod_confirm", PURPLE)],
+                   [b("Мои сделки", "deals", PURPLE)],
+                   [b("Вернуться в меню", "main", RED)]]))
 
 
 @dp.callback_query(F.data == "mod_confirm")
 async def h_mod_confirm(c: CallbackQuery, state: FSMContext):
     await state.set_state(ModConfirm.number)
-    await screen_mod_confirm(c.from_user.id, c.from_user)
+    await show(c.from_user.id,
+               "Подтверждение оплаты\n\nОтправьте номер сделки, например #232:",
+               kb([[b("Назад", "main", RED)]]))
     await c.answer()
 
 
 @dp.message(ModConfirm.number)
 async def h_mod_number(m: Message, state: FSMContext):
+    await safe_del(m.chat.id, m.message_id)
     txt = (m.text or "").strip().replace("#", "")
     if not txt.isdigit():
         await m.answer("Введите номер сделки, например: 232 или #232")
@@ -983,7 +918,7 @@ async def h_mod_number(m: Message, state: FSMContext):
     deal["status"] = "paid"
     deal["status_label"] = "Оплата подтверждена; ожидается актив"
     deal["todo"] = "Оплата подтверждена модератором."
-    deal["history"].append("оплата подтверждена модератором")
+    add_deal_history(deal, "оплата подтверждена модератором")
 
     seller_id = deal.get("seller_id")
     if seller_id:
@@ -1049,7 +984,7 @@ async def h_deal_pay(c: CallbackQuery):
     deal["status"] = "paid"
     deal["status_label"] = "Оплата подтверждена; ожидается актив"
     deal["todo"] = "Оплата подтверждена покупателем."
-    deal["history"].append("оплата произведена покупателем")
+    add_deal_history(deal, "оплата произведена покупателем")
 
     await screen_deal_view(uid, deal_id)
     await c.answer("Оплата подтверждена")
@@ -1081,8 +1016,8 @@ async def h_deal_sent(c: CallbackQuery):
 
     deal["status"] = "asset_sent"
     deal["status_label"] = "Актив передан; ожидается подтверждение получения"
-    deal["todo"] = "Вы передали актив. Ожидайте подтверждения получения покупателем."
-    deal["history"].append("актив передан продавцом")
+    deal["todo"] = "Вы отметили передачу актива. Ожидайте проверки покупателем."
+    add_deal_history(deal, "продавец передал актив")
 
     await screen_deal_view(c.from_user.id, deal_id)
     await c.answer("Отмечено: актив передан")
@@ -1123,7 +1058,7 @@ async def h_deal_received(c: CallbackQuery):
     deal["status"] = "done"
     deal["status_label"] = "Завершена"
     deal["todo"] = "Сделка завершена."
-    deal["history"].append("получение подтверждено покупателем")
+    add_deal_history(deal, "покупатель подтвердил получение")
 
     seller_id = deal.get("seller_id")
     if seller_id:
@@ -1160,164 +1095,19 @@ async def h_deal_dispute(c: CallbackQuery):
     deal["status"] = "dispute"
     deal["status_label"] = "Открыт спор"
     deal["todo"] = "Открыт спор. Ожидайте решения модератора."
-    deal["history"].append("открыт спор")
+    add_deal_history(deal, "открыт спор")
     await screen_deal_view(c.from_user.id, deal_id)
     await c.answer("Спор открыт, модераторы уведомлены")
     await notify_mods(
         f"⚠️ Открыт спор по сделке #{deal['num']}.\n"
-        f"Продавец: {deal['seller_name']} · Покупатель: {deal['buyer_name']}",
-        kb([[b("Открыть обращения", "mod_tickets", PURPLE)]])
+        f"Продавец: {deal['seller_name']} · Покупатель: {deal['buyer_name']}"
     )
-
-
-@dp.callback_query(F.data == "mod_tickets")
-async def h_mod_tickets(c: CallbackQuery):
-    await screen_tickets(c.from_user.id)
-    await c.answer()
-
-
-@dp.callback_query(F.data.startswith("mod_close:"))
-async def h_mod_close(c: CallbackQuery):
-    if c.from_user.id not in moderators:
-        await c.answer("Только модератор может закрыть спор", show_alert=True)
-        return
-    num = int(c.data.split(":")[1])
-    deal_id = deals_by_num.get(num)
-    if not deal_id or deal_id not in deals:
-        await c.answer("Сделка не найдена", show_alert=True)
-        return
-    deal = deals[deal_id]
-    deal["status"] = "cancelled"
-    deal["status_label"] = "Отменена (спор закрыт)"
-    deal["todo"] = "Спор закрыт модератором. Сделка отменена."
-    deal["history"].append("спор закрыт модератором")
-    await screen_tickets(c.from_user.id)
-    await c.answer(f"Спор по сделке #{num} закрыт")
-    for uid in {deal.get("seller_id"), deal.get("buyer_id")}:
-        if uid:
-            try:
-                await screen_deal_view(uid, deal_id)
-            except Exception:
-                pass
-
-
-@dp.callback_query(F.data == "mod_pay")
-async def h_mod_pay(c: CallbackQuery):
-    await c.answer("Оплата со своего баланса (демо)", show_alert=True)
-
-
-@dp.callback_query(F.data == "mod_balance")
-async def h_mod_balance(c: CallbackQuery, state: FSMContext):
-    await state.clear()
-    await screen_mod_balance_currencies(c.from_user.id)
-    await c.answer()
-
-
-@dp.callback_query(F.data.startswith("modbal:"))
-async def h_modbal_cur(c: CallbackQuery, state: FSMContext):
-    cur = c.data.split(":")[1]
-    await state.set_state(ModBalance.amount)
-    await state.update_data(cur=cur, amount=None)
-    text = (f"Добавить баланс\n\n"
-            f"Валюта: {NAMES.get(cur, cur)}\n\n"
-            "Введите сумму пополнения в формате: 1000 или 1000.50")
-    rows = [[b("Назад к валютам", "mod_balance", PURPLE)],
-            [b("Назад в панель", "panel", RED)]]
-    await show(c.from_user.id, text, kb(rows))
-    await c.answer()
-
-
-@dp.message(ModBalance.amount)
-async def h_modbal_amount(m: Message, state: FSMContext):
-    txt = (m.text or "").strip().replace(",", ".")
-    try:
-        amount = float(txt)
-    except ValueError:
-        await m.answer("Введите число, например: 1000 или 1000.50")
-        return
-    if amount <= 0:
-        await m.answer("Сумма должна быть больше нуля.")
-        return
-    await state.update_data(amount=amount)
-    data = await state.get_data()
-    cur = data.get("cur", "")
-    text = (f"Добавить баланс\n\n"
-            f"Валюта: {NAMES.get(cur, cur)}\n"
-            f"Сумма: {amount:g}\n\n"
-            "Проверьте данные и нажмите «Пополнить».")
-    rows = [[b("Пополнить", "modbal_do", GREEN)],
-            [b("Назад к валютам", "mod_balance", PURPLE)],
-            [b("Назад в панель", "panel", RED)]]
-    await show(m.from_user.id, text, kb(rows))
-
-
-@dp.callback_query(F.data == "modbal_do")
-async def h_modbal_do(c: CallbackQuery, state: FSMContext):
-    data = await state.get_data()
-    cur = data.get("cur")
-    amount = data.get("amount")
-    if not cur or amount is None:
-        await c.answer("Сначала выберите валюту и введите сумму", show_alert=True)
-        return
-    uid = c.from_user.id
-    user_bal = balances.setdefault(uid, {})
-    user_bal[cur] = user_bal.get(cur, 0) + amount
-    add_history_op(uid, f"+{amount:g} {cur} · пополнение баланса")
-    await state.clear()
-    await c.answer(f"Баланс пополнен: +{amount:g} {cur}")
-    lines = "\n".join(f"• {k}: {v:g}" for k, v in user_bal.items())
-    text = f"ВАШ БАЛАНС\n\nДоступные средства\n{lines}"
-    rows = [[b("Добавить ещё", "mod_balance", GREEN)],
-            [b("Назад в панель", "panel", RED)]]
-    await show(uid, text, kb(rows))
-
-
-@dp.callback_query(F.data == "mod_user_deals")
-async def h_mod_user_deals(c: CallbackQuery, state: FSMContext):
-    await state.set_state(ModUserDeals.username)
-    await show(c.from_user.id,
-               "Сделки пользователю\n\nОтправьте @username пользователя:",
-               kb([[b("Назад в панель", "panel", RED)]]))
-    await c.answer()
-
-
-@dp.message(ModUserDeals.username)
-async def h_mod_user_deals_input(m: Message, state: FSMContext):
-    uname = (m.text or "").strip()
-    if not uname.startswith("@"):
-        await m.answer("Введите @username, например: @voxoru")
-        return
-    await state.clear()
-    items = [d for d in deals.values()
-             if d.get("seller_username") == uname or d.get("buyer_username") == uname]
-    if not items:
-        await show(m.from_user.id, f"У пользователя {uname} сделок не найдено.",
-                   kb([[b("Назад в панель", "panel", RED)]]))
-        return
-    items.sort(key=lambda d: d["num"], reverse=True)
-    lines = []
-    for d in items[:30]:
-        lines.append(f"#{d['num']} · {d['amount']} {d['cur'].upper()} · {d['product']}\n"
-                     f"Статус: {d['status_label']}")
-    await show(m.from_user.id, f"Сделки пользователя {uname}\n\n" + "\n\n".join(lines),
-               kb([[b("Назад в панель", "panel", RED)]]))
-
-
-@dp.callback_query(F.data == "mod_my_deals")
-async def h_mod_my_deals(c: CallbackQuery):
-    await screen_my_deals(c.from_user.id)
-    await c.answer()
-
-
-@dp.callback_query(F.data == "mod_miniapp")
-async def h_mod_miniapp(c: CallbackQuery):
-    await c.answer("Мини-приложение (демо)", show_alert=True)
 
 
 @dp.callback_query(F.data == "main")
 async def h_main(c: CallbackQuery, state: FSMContext):
     await state.clear()
-    await screen_main(c.from_user.id)
+    await screen_main(c.from_user.id, edit_current=True)
     await c.answer()
 
 
@@ -1325,7 +1115,7 @@ async def h_main(c: CallbackQuery, state: FSMContext):
 async def h_deal(c: CallbackQuery, state: FSMContext):
     await state.clear()
     deal_msg.pop(c.from_user.id, None)
-    await screen_role(c.from_user.id, edit=False)
+    await screen_role(c.from_user.id, edit=True)
     await c.answer()
 
 
@@ -1377,6 +1167,7 @@ async def h_back_cur(c: CallbackQuery, state: FSMContext):
 
 @dp.message(DealCreate.amount)
 async def h_amount(m: Message, state: FSMContext):
+    await safe_del(m.chat.id, m.message_id)
     txt = (m.text or "").strip().replace(",", ".")
     try:
         amount = float(txt)
@@ -1397,6 +1188,7 @@ async def h_amount(m: Message, state: FSMContext):
 
 @dp.message(DealCreate.desc)
 async def h_desc(m: Message, state: FSMContext):
+    await safe_del(m.chat.id, m.message_id)
     value = (m.text or "").strip()
     await state.update_data(desc=value)
     await finalize_deal(m, state)
@@ -1425,12 +1217,13 @@ async def finalize_deal(m: Message, state: FSMContext):
         "status_label": "Ожидается оплата",
         "todo": "Отправьте ссылку покупателю.",
         "expires_at": time.time() + DEAL_TTL_MIN * 60,
-        "history": ["создана"],
+        "history": [],
     }
+    add_deal_history(deal, f"{uname} создал сделку")
     deals[deal_id] = deal
     deals_by_num[num] = deal_id
     await state.clear()
-    await screen_deal_created(m.from_user.id, deal_id, "seller", edit=True)
+    await screen_deal_created(m.from_user.id, deal_id, "seller", edit=False)
 
 
 @dp.callback_query(F.data.startswith("deal_refresh:"))
@@ -1441,8 +1234,8 @@ async def h_refresh(c: CallbackQuery):
         deal["status"] = "expired"
         deal["status_label"] = "Истекло время оплаты"
         deal["todo"] = "Время на оплату истекло. Создайте новую сделку."
-        deal["history"].append("истекло время оплаты")
-    await screen_deal_view(c.from_user.id, deal_id)
+        add_deal_history(deal, "истекло время оплаты")
+    await screen_deal_view(c.from_user.id, deal_id, message=c.message)
     await c.answer("Обновлено")
 
 
@@ -1456,9 +1249,10 @@ async def h_cancel(c: CallbackQuery):
     deal["status"] = "cancelled"
     deal["status_label"] = "Отменена"
     deal["todo"] = "Дождитесь, пока второй участник откроет ссылку на сделку."
-    deal["history"].append("отменена")
-    await screen_deal_view(c.from_user.id, deal_id)
+    add_deal_history(deal, "сделка отменена")
+
     await c.answer("Сделка отменена")
+
     other = deal.get("seller_id") if c.from_user.id == deal.get("buyer_id") else deal.get("buyer_id")
     if other:
         try:
@@ -1474,86 +1268,15 @@ async def h_balance(c: CallbackQuery, state: FSMContext):
     await c.answer()
 
 
-@dp.callback_query(F.data == "withdraw")
-async def h_withdraw(c: CallbackQuery, state: FSMContext):
-    await state.set_state(WithdrawFlow.currency)
-    items = list(FIAT) + list(CRYPTO)
-    rows = []
-    for i in range(0, len(items), 2):
-        row = [b(items[i][1], f"wd_cur:{items[i][0]}", PURPLE)]
-        if i + 1 < len(items):
-            row.append(b(items[i + 1][1], f"wd_cur:{items[i + 1][0]}", PURPLE))
-        rows.append(row)
-    rows.append([b("Назад", "balance", RED)])
-    await edit_cur_or_send(c.from_user.id, "Вывод средств\n\nВыберите валюту для вывода:", kb(rows), IMG_BAL)
+@dp.callback_query(F.data == "deals")
+async def h_deals(c: CallbackQuery):
+    await screen_my_deals(c.from_user.id)
     await c.answer()
-
-
-@dp.callback_query(F.data.startswith("wd_cur:"))
-async def h_wd_cur(c: CallbackQuery, state: FSMContext):
-    cur = c.data.split(":")[1]
-    await state.update_data(cur=cur)
-    await state.set_state(WithdrawFlow.amount)
-    have = balances.get(c.from_user.id, {}).get(cur.upper(), 0.0)
-    await edit_cur_or_send(c.from_user.id,
-                           f"Вывод средств\n\nВалюта: {NAMES.get(cur, cur)}\n"
-                           f"Доступно: {have:g}\n\nВведите сумму вывода:",
-                           kb([[b("Назад", "withdraw", PURPLE)]]), IMG_BAL)
-    await c.answer()
-
-
-@dp.message(WithdrawFlow.amount)
-async def h_wd_amount(m: Message, state: FSMContext):
-    txt = (m.text or "").strip().replace(",", ".")
-    try:
-        amount = float(txt)
-    except ValueError:
-        await m.answer("Введите число, например: 1000")
-        return
-    if amount <= 0:
-        await m.answer("Сумма должна быть больше нуля.")
-        return
-    data = await state.get_data()
-    cur = data.get("cur", "RUB").upper()
-    have = balances.get(m.from_user.id, {}).get(cur, 0.0)
-    if have < amount:
-        await m.answer(f"Недостаточно средств на балансе ({cur}). Нужно: {amount:g}.")
-        return
-    await state.update_data(amount=amount)
-    await state.set_state(WithdrawFlow.reqs)
-    await edit_cur_or_send(m.from_user.id,
-                           f"Вывод средств\n\nВалюта: {cur}\nСумма: {amount:g}\n\n"
-                           "Отправьте реквизиты для вывода:",
-                           kb([[b("Назад", "withdraw", PURPLE)]]), IMG_BAL)
-
-
-@dp.message(WithdrawFlow.reqs)
-async def h_wd_reqs(m: Message, state: FSMContext):
-    value = (m.text or "").strip()
-    if len(value) < 4:
-        await m.answer("Проверьте реквизиты и отправьте ещё раз.")
-        return
-    data = await state.get_data()
-    cur = data.get("cur", "RUB").upper()
-    amount = data.get("amount", 0)
-    balances[m.from_user.id][cur] = balances.get(m.from_user.id, {}).get(cur, 0.0) - amount
-    add_history_op(m.from_user.id, f"-{amount:g} {cur} · заявка на вывод (в обработке)")
-    await state.clear()
-    await show(m.from_user.id,
-               f"Заявка на вывод {amount:g} {cur} отправлена.\nСтатус: в обработке.",
-               kb([[b("Вернуться в меню", "main", RED)]]))
-    await notify_mods(f"Заявка на вывод: {m.from_user.full_name} · {amount:g} {cur}\nРеквизиты: {value}")
 
 
 @dp.callback_query(F.data == "history")
 async def h_history(c: CallbackQuery):
     await screen_history_ops(c.from_user.id)
-    await c.answer()
-
-
-@dp.callback_query(F.data == "deals")
-async def h_deals(c: CallbackQuery):
-    await screen_my_deals(c.from_user.id)
     await c.answer()
 
 
@@ -1588,9 +1311,15 @@ async def h_reqdel(c: CallbackQuery):
     await c.answer()
 
 
+@dp.callback_query(F.data == "noop")
+async def h_noop(c: CallbackQuery):
+    await c.answer()
+
+
 @dp.message(ReqInput.waiting)
 async def h_req_text(m: Message, state: FSMContext):
     uid = m.from_user.id
+    await safe_del(uid, m.message_id)
     data = await state.get_data()
     key, tab = data.get("key", "RUB"), data.get("tab", "fiat")
     value = (m.text or "").strip()
@@ -1600,11 +1329,6 @@ async def h_req_text(m: Message, state: FSMContext):
     reqs.setdefault(uid, {})[key] = value
     await state.clear()
     await screen_reqs(uid, tab, saved_name=NAMES.get(key, key), edit=True)
-
-
-@dp.callback_query(F.data == "noop")
-async def h_noop(c: CallbackQuery):
-    await c.answer()
 
 
 @dp.message(Command("help"))
